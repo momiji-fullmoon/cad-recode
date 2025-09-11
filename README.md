@@ -34,6 +34,16 @@ In this repo we provide simple inference demo. Install python packages according
   <img src="https://github.com/user-attachments/assets/90c06dbd-3563-45a5-968e-91fc5b768213" alt="CAD-Recode predictions"/>
 </p>
 
+### Training on synthetic bridge data
+
+We provide `bridge_cad.py` and `train.py` to fine‑tune CAD‑Recode on pairs of bridge CAD models and point clouds. Generate a dataset with the [3D_cad.ipynb](3D_cad.ipynb) notebook; it produces a directory with individual samples and an `index.jsonl` describing the pairs. Once the dataset is ready, fine‑tune the model with:
+
+```bash
+python train.py --index path/to/index.jsonl --out bridge-model --epochs 3 --batch-size 2
+```
+
+The script downsamples each point cloud to `--n-points` (default 256) and optimizes the model to reconstruct the corresponding CAD code.
+
 ### Citation
 
 If you find this work useful for your research, please cite our paper:
