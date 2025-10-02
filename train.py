@@ -18,11 +18,13 @@ def build_code(params: dict) -> str:
 
 
 class BridgeDataset(Dataset):
-    def __init__(self, index_file, tokenizer, n_points=256):
+    def __init__(self, index_file, tokenizer, n_points=256, prompt_prefix='<|im_start|>', prompt_suffix='<|endoftext|>'):
         with open(index_file) as f:
             self.entries = [json.loads(l) for l in f]
         self.tokenizer = tokenizer
         self.n_points = n_points
+        self.prompt_prefix = prompt_prefix
+        self.prompt_suffix = prompt_suffix
 
     def __len__(self):
         return len(self.entries)
@@ -35,7 +37,7 @@ class BridgeDataset(Dataset):
             ids = np.random.choice(len(pts), self.n_points, replace=False)
             pts = pts[ids]
         code = build_code(meta['params'])
-        text = "<|im_start|>" + code + "<|endoftext|>"
+        text = f"{self.prompt_prefix}{code}{self.prompt_suffix}"
         tokens = self.tokenizer(text, add_special_tokens=False)['input_ids']
         pad_id = self.tokenizer.pad_token_id
         input_ids = [pad_id]*self.n_points + tokens
@@ -68,12 +70,38 @@ def main():
     parser.add_argument('--batch-size', type=int, default=1)
     parser.add_argument('--lr', type=float, default=1e-5)
     parser.add_argument('--n-points', type=int, default=256)
+    parser.add_argument('--model-name', default='Qwen/Qwen2-1.5B', help='Base causal LM to use as decoder')
+    parser.add_argument('--pad-token', default=None, help='Pad token to use if the tokenizer does not define one')
+    parser.add_argument('--padding-side', default='left', choices=['left', 'right'])
+    parser.add_argument('--prompt-prefix', default='<|im_start|>', help='Text prefixed before generated code/json')
+    parser.add_argument('--prompt-suffix', default='<|endoftext|>', help='Text appended after generated code/json')
     args = parser.parse_args()
 
-    tokenizer = AutoTokenizer.from_pretrained('Qwen/Qwen2-1.5B', pad_token='<|im_end|>', padding_side='left')
-    model = CADRecode.from_pretrained('filapro/cad-recode-v1.5', torch_dtype='auto')
+    tokenizer = AutoTokenizer.from_pretrained(args.model_name)
+    tokenizer.padding_side = args.padding_side
 
-    dataset = BridgeDataset(args.index, tokenizer, n_points=args.n_points)
+    needs_resize = False
+    if args.pad_token:
+        if args.pad_token not in tokenizer.get_vocab():
+            tokenizer.add_special_tokens({'additional_special_tokens': [args.pad_token]})
+            needs_resize = True
+        tokenizer.pad_token = args.pad_token
+    elif tokenizer.pad_token is None:
+        if tokenizer.eos_token is not None:
+            tokenizer.pad_token = tokenizer.eos_token
+        else:
+            tokenizer.add_special_tokens({'pad_token': '<PAD>'})
+            needs_resize = True
+
+    if tokenizer.pad_token is None:
+        raise ValueError('Tokenizer must have a pad token. Specify one with --pad-token if necessary.')
+
+    model = CADRecode.from_pretrained(args.model_name, torch_dtype='auto')
+    model.base_model_name = args.model_name
+    if needs_resize:
+        model.resize_token_embeddings(len(tokenizer))
+
+    dataset = BridgeDataset(args.index, tokenizer, n_points=args.n_points, prompt_prefix=args.prompt_prefix, prompt_suffix=args.prompt_suffix)
     collator = lambda b: collate_fn(b, tokenizer.pad_token_id)
 
     training_args = TrainingArguments(
